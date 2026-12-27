@@ -1,99 +1,134 @@
+
 import logging
+import secrets
 from contextlib import asynccontextmanager
 
-from aiogram import Bot
+from aiogram import Bot, Dispatcher
 from aiogram.types import Update
-from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request
 
+from app.bot import router
 from app.config import settings
-from app.db import connect, close
-from app.bot import dp, register_admin_command
+from app.db import Database
 
-logging.basicConfig(level=logging.INFO)
 
-bot = Bot(settings.bot_token)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
 
-WEBHOOK_PATH = f"/telegram/{settings.webhook_secret}"
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not settings.render_external_url:
-        raise RuntimeError(
-            "RENDER_EXTERNAL_URL is missing. "
-            "Check your Render Web Service."
+    bot = Bot(token=settings.bot_token)
+    dp = Dispatcher()
+    db = Database(settings.database_path)
+
+    await db.connect()
+
+    dp.include_router(router)
+
+    app.state.bot = bot
+    app.state.dp = dp
+    app.state.db = db
+
+    if settings.render_external_url:
+        webhook_url = (
+            settings.render_external_url
+            + settings.webhook_path
         )
 
-    await connect(settings.database_path)
+        await bot.set_webhook(
+            url=webhook_url,
+            secret_token=settings.webhook_secret,
+            drop_pending_updates=False,
+        )
 
-    register_admin_command(settings.admins)
+        logger.info("Telegram webhook configured")
+    else:
+        logger.warning(
+            "RENDER_EXTERNAL_URL is missing. "
+            "Telegram webhook was not configured."
+        )
 
-    webhook_url = (
-        settings.render_external_url.rstrip("/")
-        + WEBHOOK_PATH
-    )
+    logger.info("USERNAME HUNTER PRO 2.3 started")
 
-    await bot.set_webhook(
-        url=webhook_url,
-        secret_token=settings.webhook_secret,
-        allowed_updates=dp.resolve_used_update_types(),
-        drop_pending_updates=False,
-    )
+    try:
+        yield
+    finally:
+        try:
+            await bot.session.close()
+        finally:
+            await db.close()
 
-    logging.info("Telegram webhook configured")
-
-    yield
-
-    await bot.delete_webhook()
-    await bot.session.close()
-    await close()
+        logger.info("Application stopped")
 
 
 app = FastAPI(
-    title="Username Hunter PRO",
-    docs_url=None,
-    redoc_url=None,
-    lifespan=lifespan
+    title="USERNAME HUNTER PRO",
+    version="2.3.0",
+    lifespan=lifespan,
 )
 
 
 @app.get("/")
 async def root():
     return {
-        "service": "USERNAME HUNTER PRO",
-        "status": "ok"
+        "name": "USERNAME HUNTER PRO",
+        "version": "2.3.0",
+        "status": "online",
     }
 
 
 @app.get("/health")
 async def health():
-    return {"status": "healthy"}
+    return {
+        "status": "ok",
+        "version": "2.3.0",
+    }
 
 
-@app.post(WEBHOOK_PATH)
+@app.post(settings.webhook_path)
 async def telegram_webhook(request: Request):
-    secret = request.headers.get(
-        "X-Telegram-Bot-Api-Secret-Token"
+    bot: Bot = request.app.state.bot
+    dp: Dispatcher = request.app.state.dp
+    db: Database = request.app.state.db
+
+    received_secret = request.headers.get(
+        "X-Telegram-Bot-Api-Secret-Token",
+        "",
     )
 
-    if secret != settings.webhook_secret:
+    if not secrets.compare_digest(
+        received_secret,
+        settings.webhook_secret,
+    ):
         raise HTTPException(
             status_code=403,
-            detail="Forbidden"
+            detail="Invalid webhook secret",
         )
 
     try:
         payload = await request.json()
-
         update = Update.model_validate(
             payload,
-            context={"bot": bot}
+            context={"bot": bot},
         )
 
-        await dp.feed_update(bot, update)
+        await dp.feed_update(
+            bot,
+            update,
+            db=db,
+            settings=settings,
+        )
 
     except Exception:
-        logging.exception("Failed to process Telegram update")
+        logger.exception("Webhook processing failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Update processing failed",
+        )
 
-    return JSONResponse({"ok": True})
+    return {"ok": True}
