@@ -1,114 +1,208 @@
-import os
+
 import aiosqlite
-
-_db: aiosqlite.Connection | None = None
-
-
-async def connect(path: str = "data/usernamehunter.db"):
-    global _db
-
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-
-    _db = await aiosqlite.connect(path)
-    _db.row_factory = aiosqlite.Row
-
-    await _db.execute("PRAGMA journal_mode=WAL")
-    await _db.execute("PRAGMA foreign_keys=ON")
-
-    await _db.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY,
-            first_seen TEXT DEFAULT CURRENT_TIMESTAMP,
-            last_seen TEXT DEFAULT CURRENT_TIMESTAMP
-        );
-
-        CREATE TABLE IF NOT EXISTS favorites (
-            user_id INTEGER NOT NULL,
-            username TEXT NOT NULL,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (user_id, username),
-            FOREIGN KEY (user_id)
-                REFERENCES users(user_id)
-                ON DELETE CASCADE
-        );
-
-        CREATE INDEX IF NOT EXISTS favorites_user_created_idx
-        ON favorites(user_id, created_at DESC);
-    """)
-
-    await _db.commit()
+from pathlib import Path
 
 
-async def close():
-    global _db
+class Database:
+    def __init__(self, path: str):
+        self.path = path
 
-    if _db:
-        await _db.close()
-        _db = None
+    async def connect(self):
+        """Создание таблиц при запуске."""
 
+        Path(self.path).parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
 
-async def touch_user(user_id: int):
-    await _db.execute("""
-        INSERT INTO users(user_id)
-        VALUES(?)
-        ON CONFLICT(user_id)
-        DO UPDATE SET last_seen=CURRENT_TIMESTAMP
-    """, (user_id,))
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS favorites (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    username TEXT NOT NULL,
+                    score INTEGER NOT NULL,
+                    style TEXT NOT NULL DEFAULT 'Abstract',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, username)
+                )
+            """)
 
-    await _db.commit()
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    username TEXT NOT NULL,
+                    score INTEGER NOT NULL,
+                    style TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
 
+            await db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_favorites_user
+                ON favorites(user_id)
+            """)
 
-async def add_favorite(user_id: int, username: str) -> bool:
-    await _db.execute(
-        "INSERT OR IGNORE INTO users(user_id) VALUES(?)",
-        (user_id,)
-    )
+            await db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_history_user
+                ON history(user_id)
+            """)
 
-    cursor = await _db.execute("""
-        INSERT OR IGNORE INTO favorites(user_id, username)
-        VALUES(?, ?)
-    """, (user_id, username.lower()))
+            await db.commit()
 
-    await _db.commit()
+    async def add_favorite(
+        self,
+        user_id: int,
+        username: str,
+        score: int,
+        style: str = "Abstract",
+    ) -> bool:
+        """Добавление кандидата в избранное."""
 
-    return cursor.rowcount > 0
+        async with aiosqlite.connect(self.path) as db:
+            try:
+                await db.execute(
+                    """
+                    INSERT INTO favorites
+                    (user_id, username, score, style)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (user_id, username, score, style),
+                )
 
+                await db.commit()
+                return True
 
-async def remove_favorite(user_id: int, username: str):
-    await _db.execute("""
-        DELETE FROM favorites
-        WHERE user_id=? AND username=?
-    """, (user_id, username.lower()))
+            except aiosqlite.IntegrityError:
+                return False
 
-    await _db.commit()
+    async def remove_favorite(
+        self,
+        user_id: int,
+        username: str,
+    ) -> bool:
+        """Удаление из избранного."""
 
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """
+                DELETE FROM favorites
+                WHERE user_id = ? AND username = ?
+                """,
+                (user_id, username),
+            )
 
-async def get_favorites(
-    user_id: int,
-    limit: int = 30
-) -> list[str]:
-    cursor = await _db.execute("""
-        SELECT username
-        FROM favorites
-        WHERE user_id=?
-        ORDER BY created_at DESC
-        LIMIT ?
-    """, (user_id, limit))
+            await db.commit()
+            return cursor.rowcount > 0
 
-    rows = await cursor.fetchall()
+    async def get_favorites(
+        self,
+        user_id: int,
+        limit: int = 50,
+    ) -> list[tuple]:
+        """Получение избранных вариантов."""
 
-    return [row["username"] for row in rows]
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """
+                SELECT username, score, style, created_at
+                FROM favorites
+                WHERE user_id = ?
+                ORDER BY score DESC, id DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            )
 
+            return await cursor.fetchall()
 
-async def stats() -> tuple[int, int]:
-    users = await _db.execute(
-        "SELECT COUNT(*) FROM users"
-    )
-    favorites = await _db.execute(
-        "SELECT COUNT(*) FROM favorites"
-    )
+    async def add_history(
+        self,
+        user_id: int,
+        username: str,
+        score: int,
+        style: str,
+    ):
+        """Сохранение результата поиска."""
 
-    user_count = (await users.fetchone())[0]
-    favorite_count = (await favorites.fetchone())[0]
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """
+                INSERT INTO history
+                (user_id, username, score, style)
+                VALUES (?, ?, ?, ?)
+                """,
+                (user_id, username, score, style),
+            )
 
-    return user_count, favorite_count
+            await db.commit()
+
+    async def get_history(
+        self,
+        user_id: int,
+        limit: int = 30,
+    ) -> list[tuple]:
+        """Последние результаты пользователя."""
+
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """
+                SELECT username, score, style, created_at
+                FROM history
+                WHERE user_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            )
+
+            return await cursor.fetchall()
+
+    async def clear_history(
+        self,
+        user_id: int,
+    ):
+        """Очистка истории конкретного пользователя."""
+
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """
+                DELETE FROM history
+                WHERE user_id = ?
+                """,
+                (user_id,),
+            )
+
+            await db.commit()
+
+    async def get_stats(self) -> dict:
+        """Общая статистика для администратора."""
+
+        async with aiosqlite.connect(self.path) as db:
+            users = await db.execute(
+                """
+                SELECT COUNT(DISTINCT user_id)
+                FROM history
+                """
+            )
+
+            searches = await db.execute(
+                """
+                SELECT COUNT(*)
+                FROM history
+                """
+            )
+
+            favorites = await db.execute(
+                """
+                SELECT COUNT(*)
+                FROM favorites
+                """
+            )
+
+            return {
+                "users": (await users.fetchone())[0],
+                "searches": (await searches.fetchone())[0],
+                "favorites": (await favorites.fetchone())[0],
+            }
