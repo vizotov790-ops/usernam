@@ -1,60 +1,133 @@
-# USERNAME HUNTER PRO
 
-Premium-style Telegram username idea generator.
-Deploys from GitHub to Render using a Telegram webhook
-and PostgreSQL.
+# USERNAME HUNTER PRO 2.3
 
-## Features
+Telegram-бот для генерации идей username.
 
-- 5- and 6-letter name ideas
-- Luxury, Minimal, Cyber, Soft and Rare categories
-- Premium editorial collection
-- Personal favorites stored in PostgreSQL
-- Favorites pagination and removal
-- Conservative username lookup via Telegram Bot API
-- Webhook secret validation and /health endpoint
-- Admin /stats command (optional ADMIN_IDS)
+## Возможности
 
-## Deploy (GitHub + Render)
+- Генерация Telegram username.
+- ELITE-режим для коротких вариантов.
+- 11 стилей генерации.
+- Оценка никнеймов от 0 до 100.
+- Добавление в избранное.
+- История генерации.
+- Настройка длины username.
+- SQLite для хранения данных.
+- Telegram webhook.
+- FastAPI health check.
 
-1. Create a GitHub repository and upload the contents of this folder.
-2. In Render, choose New → Blueprint and connect that GitHub repository.
-3. Render reads render.yaml and creates the web service
-   and PostgreSQL database.
-4. In the Render service environment, add BOT_TOKEN
-   with the token from BotFather.
-5. Deploy. The app sets its Telegram webhook automatically
-   using RENDER_EXTERNAL_URL.
+## Требования
 
-## Important Render free-tier notes
+- Python 3.11+
+- Telegram Bot Token
+- Git
+- Аккаунт Render для онлайн-размещения
 
-This Blueprint uses free resources to avoid silently creating
-paid services. Render currently documents that free web
-services sleep after 15 minutes without inbound traffic
-and may take about a minute to wake.
+## 1. Установка
 
-The free Postgres database expires after 30 days.
+Склонируй проект:
 
-For a continuously available bot and durable data, upgrade
-the web service and database to paid plans in Render before
-relying on it.
+```bash
+git clone YOUR_GITHUB_REPOSITORY
+cd username_hunter_pro
+```
 
-## Username availability limitation
+Создай виртуальное окружение:
 
-Telegram Bot API getChat can confirm that a public chat
-resolves. A failed lookup does not prove that a username
-is available.
+```bash
+python -m venv .venv
+```
 
-The bot labels such cases as НЕ ПРОВЕРЕНО.
+Активируй его.
 
-Bot API has no universal endpoint to check availability
-of arbitrary personal usernames.
+Windows:
 
-The generator produces ideas, not verified free names
-or financial valuations.
+```bash
+.venv\Scripts\activate
+```
 
-## Security
+Linux / macOS:
 
-- Never commit .env or paste your bot token into source code.
-- Keep WEBHOOK_SECRET private.
-- Rotate the BotFather token immediately if it is exposed.
+```bash
+source .venv/bin/activate
+```
+
+Установи зависимости:
+
+```bash
+pip install -r requirements.txt
+```
+
+## 2. Настройка
+
+Скопируй файл `.env.example` в `.env`.
+
+В `.env` укажи:
+
+```env
+BOT_TOKEN=YOUR_TELEGRAM_BOT_TOKEN
+WEBHOOK_SECRET=YOUR_LONG_RANDOM_SECRET
+ADMIN_IDS=
+DATABASE_PATH=data/usernamehunter.db
+BATCH_SIZE=12
+RENDER_EXTERNAL_URL=
+```
+
+Не публикуй `.env` и никому не отправляй BOT_TOKEN.
+
+## 3. Проверка генератора
+
+Запусти тесты:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## 4. Запуск на Render
+
+1. Загрузи проект в GitHub.
+2. Подключи репозиторий к Render.
+3. Создай Blueprint из файла render.yaml.
+4. Укажи BOT_TOKEN в переменных окружения.
+5. Запусти Deploy.
+
+После запуска проверь адрес:
+
+```text
+https://YOUR-SERVICE.onrender.com/health
+```
+
+Ожидаемый ответ:
+
+```json
+{
+  "status": "ok",
+  "version": "2.3.0"
+}
+```
+
+## 5. Команды бота
+
+/start — главное меню
+
+/search — генерация username
+
+/elite — короткие username
+
+/favorites — избранное
+
+/history — история
+
+/styles — выбор стиля
+
+/help — помощь
+
+/stats — статистика
+
+## Важно
+
+USERNAME HUNTER PRO генерирует идеи username.
+
+Оценка 0–100 является внутренней эвристической оценкой генератора.
+
+Бот не гарантирует, что username свободен или доступен для регистрации в Telegram.
