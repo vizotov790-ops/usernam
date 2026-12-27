@@ -1,354 +1,459 @@
+
 import logging
-import time
-from collections import defaultdict
 
-from aiogram import Bot, Dispatcher, F
-from aiogram.enums import ParseMode
-from aiogram.filters import Command, CommandStart
+from aiogram import Bot, Router
+from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
-from app.db import (
-    touch_user,
-    add_favorite,
-    remove_favorite,
-    get_favorites,
-    stats
-)
-from app.generator import generate, LABELS
+from app.generator import generate
 from app.keyboards import (
-    home_keyboard,
-    categories_keyboard,
-    names_keyboard,
-    favorites_keyboard
+    main_keyboard,
+    result_keyboard,
+    styles_keyboard,
+    settings_keyboard,
+    favorites_keyboard,
 )
 
-log = logging.getLogger(__name__)
-dp = Dispatcher()
-_last_action = defaultdict(float)
+logger = logging.getLogger(__name__)
+router = Router()
 
-HOME = (
-    "✦ <b>USERNAME HUNTER PRO</b>\n"
-    "<code>PREMIUM USERNAME DISCOVERY</code>\n\n"
-    "Находи короткие, редкие и запоминающиеся имена.\n"
-    "Выбирай длину и стиль — получай новую подборку.\n\n"
-    "<i>Curated names. Clean aesthetic. Dark mode.</i>"
+# Настройки пользователей хранятся в памяти процесса.
+# После перезапуска бота они сбрасываются.
+USER_PREFS = {}
+
+
+def get_preferences(user_id: int) -> dict:
+    if user_id not in USER_PREFS:
+        USER_PREFS[user_id] = {
+            "min_length": 5,
+            "max_length": 15,
+            "style": "random",
+        }
+
+    return USER_PREFS[user_id]
+
+
+HELP_TEXT = (
+    "🔎 <b>USERNAME HUNTER PRO 2.3</b>\n\n"
+    "Бот генерирует идеи для Telegram-ников.\n\n"
+    "Команды:\n"
+    "/start — главное меню\n"
+    "/search — обычная генерация\n"
+    "/elite — короткие варианты\n"
+    "/favorites — избранное\n"
+    "/history — история\n"
+    "/styles — стили генерации\n"
+    "/help — помощь\n\n"
+    "Важно: бот генерирует идеи, но не проверяет "
+    "доступность username в Telegram."
 )
 
-def allowed(user_id: int) -> bool:
-    now = time.monotonic()
 
-    if now - _last_action[user_id] < 0.65:
-        return False
+async def send_search(
+    bot: Bot,
+    chat_id: int,
+    user_id: int,
+    db,
+    settings,
+    elite: bool = False,
+):
+    prefs = get_preferences(user_id)
 
-    _last_action[user_id] = now
-    return True
-
-async def edit(call: CallbackQuery, text: str, markup=None):
-    try:
-        await call.message.edit_text(
-            text,
-            reply_markup=markup,
-            disable_web_page_preview=True
-        )
-    except TelegramBadRequest as exc:
-        if "message is not modified" not in str(exc).lower():
-            raise
-
-@dp.message(CommandStart())
-async def start(message: Message):
-    await touch_user(message.from_user.id)
-    await message.answer(
-        HOME,
-        reply_markup=home_keyboard(),
-        disable_web_page_preview=True
-    )
-
-@dp.message(Command("help"))
-async def help_command(message: Message):
-    await message.answer(
-        "✦ <b>USERNAME HUNTER PRO</b>\n\n"
-        "/start — главное меню\n"
-        "/check username — проверить публичный чат\n"
-        "/help — помощь\n\n"
-        "Имена можно сохранять в избранное кнопками под подборками."
-    )
-
-@dp.message(Command("check"))
-async def check_command(message: Message, bot: Bot):
-    parts = (message.text or "").split(maxsplit=1)
-
-    if len(parts) < 2:
-        await message.answer(
-            "Использование: <code>/check username</code>"
-        )
-        return
-
-    await check_username(message, bot, parts[1])
-
-@dp.callback_query(F.data == "home")
-async def home(call: CallbackQuery):
-    await call.answer()
-    await edit(call, HOME, home_keyboard())
-
-@dp.callback_query(F.data.startswith("length:"))
-async def choose_length(call: CallbackQuery):
-    if not allowed(call.from_user.id):
-        await call.answer("Подожди немного", show_alert=False)
-        return
-
-    length = int(call.data.split(":")[1])
-
-    await call.answer()
-    await edit(
-        call,
-        f"✦ <b>ВЫБЕРИ СТИЛЬ</b>\n\n"
-        f"Длина имени: <b>{length} букв</b>\n\n"
-        "Какую коллекцию открыть?",
-        categories_keyboard(length)
-    )
-
-@dp.callback_query(F.data.startswith("category:"))
-async def choose_category(call: CallbackQuery):
-    if not allowed(call.from_user.id):
-        await call.answer("Подожди немного", show_alert=False)
-        return
-
-    _, length, style = call.data.split(":")
-    n = int(length)
-
-    names = generate(n, style, amount=12)
-
-    text = (
-        f"✦ <b>{LABELS[style]}</b>\n"
-        f"<code>{n} LETTERS · CURATED SELECTION</code>\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        + "\n".join(f"<code>@{x}</code>" for x in names)
-        + "\n━━━━━━━━━━━━━━━━━━\n"
-        "<i>Нажми на имя ниже, чтобы добавить его в избранное.</i>"
-    )
-
-    await call.answer("Подборка готова")
-    await edit(
-        call,
-        text,
-        names_keyboard(names, n, style)
-    )
-
-@dp.callback_query(F.data == "premium")
-async def premium(call: CallbackQuery):
-    await call.answer()
-
-    names = [
-        "Aurex",
-        "Velora",
-        "Luxen",
-        "Zenvio",
-        "Nexora",
-        "Auvex",
-        "Veyra",
-        "Elvion",
-        "Orvex",
-        "Lunex",
-        "Averi",
-        "Zoriel"
-    ]
-
-    text = (
-        "💎 <b>PREMIUM COLLECTION</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        + "\n".join(f"<code>@{x}</code>" for x in names)
-        + "\n━━━━━━━━━━━━━━━━━━\n"
-        "<i>Редакторская подборка по звучанию. "
-        "Доступность и денежная стоимость не подтверждены.</i>"
-    )
-
-    await edit(
-        call,
-        text,
-        names_keyboard(names, 6, "luxury")
-    )
-
-@dp.callback_query(F.data.startswith("save:"))
-async def save(call: CallbackQuery):
-    name = call.data.split(":", 1)[1]
-
-    inserted = await add_favorite(
-        call.from_user.id,
-        name
-    )
-
-    await call.answer(
-        "Добавлено в избранное ❤️"
-        if inserted
-        else "Уже в избранном",
-        show_alert=False
-    )
-
-@dp.callback_query(F.data.startswith("favorites:"))
-async def favorites(call: CallbackQuery):
-    page = max(0, int(call.data.split(":")[1]))
-
-    all_names = await get_favorites(
-        call.from_user.id,
-        limit=200
-    )
-
-    names = all_names[page * 10:(page + 1) * 10]
-
-    await call.answer()
-
-    if not names:
-        await edit(
-            call,
-            "❤️ <b>ИЗБРАННОЕ</b>\n\n"
-            "Здесь пока пусто. Сохрани понравившиеся имена из подборок.",
-            home_keyboard()
-        )
-        return
-
-    text = (
-        "❤️ <b>ТВОЁ ИЗБРАННОЕ</b>\n"
-        f"<i>Страница {page+1} · {len(all_names)} сохранено</i>\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        + "\n".join(f"<code>@{n}</code>" for n in names)
-        + "\n━━━━━━━━━━━━━━━━━━\n"
-        "<i>Нажми на кнопку имени, чтобы удалить его.</i>"
-    )
-
-    await edit(
-        call,
-        text,
-        favorites_keyboard(names, page)
-    )
-
-@dp.callback_query(F.data.startswith("remove:"))
-async def remove(call: CallbackQuery):
-    name = call.data.split(":", 1)[1]
-
-    await remove_favorite(
-        call.from_user.id,
-        name
-    )
-
-    await call.answer(f"@{name} удалён")
-
-    all_names = await get_favorites(
-        call.from_user.id,
-        limit=200
-    )
-
-    names = all_names[:10]
-
-    if not names:
-        await edit(
-            call,
-            "❤️ <b>ИЗБРАННОЕ</b>\n\nЗдесь пока пусто.",
-            home_keyboard()
-        )
+    if elite:
+        min_length = 5
+        max_length = 6
+        style = prefs["style"]
+        title = "💎 <b>ELITE USERNAMES</b>"
     else:
+        min_length = prefs["min_length"]
+        max_length = prefs["max_length"]
+        style = prefs["style"]
+        title = "🔎 <b>НОВЫЕ USERNAMES</b>"
+
+    candidates = generate(
+        amount=settings.batch_size,
+        min_length=min_length,
+        max_length=max_length,
+        style=style,
+    )
+
+    if not candidates:
+        await bot.send_message(
+            chat_id,
+            "Не удалось сгенерировать варианты. Попробуй ещё раз.",
+            reply_markup=main_keyboard(),
+        )
+        return
+
+    await bot.send_message(
+        chat_id,
+        f"{title}\n"
+        f"Количество: {len(candidates)}\n"
+        f"Стиль: <code>{style}</code>\n\n"
+        "Доступность ников не проверена.",
+    )
+
+    for candidate in candidates:
+        username = candidate.username
+        score = candidate.score
+
+        await db.add_history(
+            user_id=user_id,
+            username=username,
+            score=score,
+            style=style,
+        )
+
         text = (
-            "❤️ <b>ТВОЁ ИЗБРАННОЕ</b>\n"
-            "━━━━━━━━━━━━━━━━━━\n"
-            + "\n".join(f"<code>@{n}</code>" for n in names)
+            f"👤 <code>@{username}</code>\n"
+            f"⭐ Оценка: <b>{score}/100</b>\n"
+            f"🎨 Стиль: <code>{style}</code>\n"
+            f"🔍 Доступность: не проверена"
         )
 
-        await edit(
-            call,
+        await bot.send_message(
+            chat_id,
             text,
-            favorites_keyboard(names, 0)
+            reply_markup=result_keyboard(username, score),
         )
 
-@dp.callback_query(F.data == "about")
-async def about(call: CallbackQuery):
-    await call.answer()
 
-    text = (
-        "ℹ️ <b>ПРОВЕРКА USERNAME</b>\n\n"
-        "Команда <code>/check username</code> пытается найти "
-        "публичный чат через Telegram Bot API.\n\n"
-        "🔴 Если Telegram вернул чат — имя используется.\n"
-        "🟡 Если чат не найден или запрос отклонён — статус неизвестен.\n\n"
-        "<b>Важно:</b> Bot API не предоставляет универсальную "
-        "проверку свободного username для произвольных личных аккаунтов. "
-        "Поэтому бот не будет утверждать, что имя свободно, "
-        "если это не подтверждено официальным способом.\n\n"
-        "Подборка также не является оценкой рыночной стоимости."
+@router.message(Command("start"))
+async def start_handler(message: Message):
+    get_preferences(message.from_user.id)
+
+    await message.answer(
+        "🚀 <b>USERNAME HUNTER PRO 2.3</b>\n\n"
+        "Добро пожаловать!\n\n"
+        "Я помогу придумать оригинальные "
+        "Telegram username.\n\n"
+        "Выбери действие в меню:",
+        reply_markup=main_keyboard(),
     )
 
-    await edit(
-        call,
-        text,
-        home_keyboard()
+
+@router.message(Command("help"))
+async def help_handler(message: Message):
+    await message.answer(
+        HELP_TEXT,
+        reply_markup=main_keyboard(),
     )
 
-async def check_username(
+
+@router.message(Command("search"))
+async def search_command(
     message: Message,
     bot: Bot,
-    raw: str
+    db,
+    settings,
 ):
-    username = raw.strip().removeprefix("@")
+    await send_search(
+        bot=bot,
+        chat_id=message.chat.id,
+        user_id=message.from_user.id,
+        db=db,
+        settings=settings,
+        elite=False,
+    )
 
-    if (
-        not (5 <= len(username) <= 32)
-        or not username.replace("_", "a").isalnum()
-        or not username.isascii()
-    ):
-        await message.answer(
-            "Некорректный формат. Используй 5–32 латинских "
-            "символа, цифры или _."
-        )
-        return
 
-    try:
-        await bot.get_chat(f"@{username}")
-
-        await message.answer(
-            f"🔴 <b>@{username}</b>\n"
-            "Telegram вернул публичный чат — имя используется.\n"
-            f'<a href="https://t.me/{username}">Открыть в Telegram</a>'
-        )
-
-    except (TelegramBadRequest, TelegramForbiddenError):
-        await message.answer(
-            f"🟡 <b>@{username}</b>\n"
-            "Не удалось подтвердить существование.\n"
-            "<b>Статус: НЕ ПРОВЕРЕНО.</b>\n"
-            "Это не означает, что имя свободно."
-        )
-
-@dp.message(F.text)
-async def text_check(message: Message, bot: Bot):
-    text = (message.text or "").strip()
-
-    if text.startswith("@"):
-        await check_username(message, bot, text)
-    else:
-        await message.answer(
-            "Чтобы проверить имя, отправь его с @ "
-            "или используй <code>/check username</code>."
-        )
-
-async def admin_stats(
+@router.message(Command("elite"))
+async def elite_command(
     message: Message,
-    admin_ids: set[int]
+    bot: Bot,
+    db,
+    settings,
 ):
-    if message.from_user.id not in admin_ids:
+    await send_search(
+        bot=bot,
+        chat_id=message.chat.id,
+        user_id=message.from_user.id,
+        db=db,
+        settings=settings,
+        elite=True,
+    )
+
+
+@router.message(Command("favorites"))
+async def favorites_command(message: Message, db):
+    await show_favorites(
+        message.chat.id,
+        message.from_user.id,
+        message.bot,
+        db,
+    )
+
+
+@router.message(Command("history"))
+async def history_command(message: Message, db):
+    records = await db.get_history(message.from_user.id)
+
+    if not records:
+        await message.answer("📭 История пока пустая.")
         return
 
-    users, favorites_count = await stats()
+    lines = ["📜 <b>ИСТОРИЯ ГЕНЕРАЦИИ</b>\n"]
+
+    for item in records[:20]:
+        username = item["username"]
+        score = item["score"]
+        lines.append(
+            f"• <code>@{username}</code> — {score}/100"
+        )
+
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("styles"))
+async def styles_command(message: Message):
+    await message.answer(
+        "🎨 <b>Выбери стиль генерации:</b>",
+        reply_markup=styles_keyboard(),
+    )
+
+
+@router.message(Command("stats"))
+async def stats_command(message: Message, db, settings):
+    if settings.admin_ids:
+        if message.from_user.id not in settings.admin_ids:
+            await message.answer("⛔ Эта команда доступна администратору.")
+            return
+
+    stats = await db.get_stats()
 
     await message.answer(
-        f"📊 <b>СТАТИСТИКА</b>\n"
-        f"Пользователей: {users}\n"
-        f"Избранных имён: {favorites_count}"
+        "📊 <b>СТАТИСТИКА</b>\n\n"
+        f"👥 Пользователей в истории: {stats.get('users', 0)}\n"
+        f"🔎 Всего генераций: {stats.get('history', 0)}\n"
+        f"⭐ Избранных ников: {stats.get('favorites', 0)}"
     )
 
-def register_admin_command(admin_ids: set[int]):
-    async def handler(message: Message):
-        await admin_stats(message, admin_ids)
 
-    dp.message.register(
-        handler,
-        Command("stats")
+async def show_favorites(
+    chat_id: int,
+    user_id: int,
+    bot: Bot,
+    db,
+):
+    favorites = await db.get_favorites(user_id)
+
+    if not favorites:
+        await bot.send_message(
+            chat_id,
+            "⭐ Избранное пока пустое.",
+            reply_markup=main_keyboard(),
+        )
+        return
+
+    await bot.send_message(
+        chat_id,
+        "⭐ <b>ТВОЁ ИЗБРАННОЕ</b>",
     )
+
+    for item in favorites:
+        username = item["username"]
+        score = item["score"]
+
+        await bot.send_message(
+            chat_id,
+            f"👤 <code>@{username}</code>\n"
+            f"⭐ Оценка: {score}/100",
+            reply_markup=favorites_keyboard(username),
+        )
+
+
+@router.callback_query()
+async def callback_handler(
+    callback: CallbackQuery,
+    bot: Bot,
+    db,
+    settings,
+):
+    data = callback.data or ""
+    user_id = callback.from_user.id
+    chat_id = callback.message.chat.id if callback.message else None
+
+    if chat_id is None:
+        await callback.answer()
+        return
+
+    if data == "home":
+        await callback.message.answer(
+            "🏠 Главное меню",
+            reply_markup=main_keyboard(),
+        )
+        await callback.answer()
+        return
+
+    if data == "help":
+        await callback.message.answer(
+            HELP_TEXT,
+            reply_markup=main_keyboard(),
+        )
+        await callback.answer()
+        return
+
+    if data == "search":
+        await callback.answer("Генерирую...")
+        await send_search(
+            bot, chat_id, user_id, db, settings, elite=False
+        )
+        return
+
+    if data == "elite":
+        await callback.answer("Ищу короткие варианты...")
+        await send_search(
+            bot, chat_id, user_id, db, settings, elite=True
+        )
+        return
+
+    if data == "favorites":
+        await callback.answer()
+        await show_favorites(chat_id, user_id, bot, db)
+        return
+
+    if data == "history":
+        records = await db.get_history(user_id)
+
+        if not records:
+            text = "📭 История пока пустая."
+        else:
+            lines = ["📜 <b>ИСТОРИЯ</b>\n"]
+            for item in records[:20]:
+                lines.append(
+                    f"• <code>@{item['username']}</code> "
+                    f"— {item['score']}/100"
+                )
+            text = "\n".join(lines)
+
+        await callback.message.answer(text)
+        await callback.answer()
+        return
+
+    if data == "styles":
+        await callback.message.answer(
+            "🎨 Выбери стиль:",
+            reply_markup=styles_keyboard(),
+        )
+        await callback.answer()
+        return
+
+    if data == "settings":
+        await callback.message.answer(
+            "⚙️ <b>НАСТРОЙКИ</b>\n\n"
+            "Выбери диапазон длины username:",
+            reply_markup=settings_keyboard(),
+        )
+        await callback.answer()
+        return
+
+    if data.startswith("save:"):
+        parts = data.split(":")
+
+        if len(parts) != 3:
+            await callback.answer("Некорректные данные.")
+            return
+
+        username = parts[1]
+
+        try:
+            score = int(parts[2])
+        except ValueError:
+            await callback.answer("Некорректная оценка.")
+            return
+
+        if not username.isalnum() or not 0 <= score <= 100:
+            await callback.answer("Некорректный username.")
+            return
+
+        added = await db.add_favorite(
+            user_id=user_id,
+            username=username,
+            score=score,
+            style=get_preferences(user_id)["style"],
+        )
+
+        if added:
+            await callback.answer("⭐ Добавлено в избранное!")
+        else:
+            await callback.answer("Уже есть в избранном.")
+        return
+
+    if data.startswith("remove:"):
+        username = data.split(":", 1)[1]
+
+        await db.remove_favorite(
+            user_id=user_id,
+            username=username,
+        )
+
+        await callback.answer("Удалено из избранного.")
+
+        try:
+            await callback.message.delete()
+        except Exception:
+            logger.exception("Could not delete favorite message")
+
+        return
+
+    if data.startswith("style:"):
+        style = data.split(":", 1)[1]
+
+        allowed_styles = {
+            "random",
+            "minimal",
+            "cyber",
+            "luxury",
+            "dark",
+            "soft",
+            "gaming",
+            "tech",
+            "classic",
+            "creative",
+            "short",
+        }
+
+        if style not in allowed_styles:
+            await callback.answer("Неизвестный стиль.")
+            return
+
+        get_preferences(user_id)["style"] = style
+
+        await callback.message.answer(
+            f"✅ Стиль установлен: <code>{style}</code>",
+            reply_markup=main_keyboard(),
+        )
+        await callback.answer()
+        return
+
+    if data.startswith("length:"):
+        parts = data.split(":")
+
+        if len(parts) != 3:
+            await callback.answer("Некорректные настройки.")
+            return
+
+        try:
+            min_length = int(parts[1])
+            max_length = int(parts[2])
+        except ValueError:
+            await callback.answer("Некорректная длина.")
+            return
+
+        if not (3 <= min_length <= max_length <= 32):
+            await callback.answer("Недопустимый диапазон.")
+            return
+
+        prefs = get_preferences(user_id)
+        prefs["min_length"] = min_length
+        prefs["max_length"] = max_length
+
+        await callback.message.answer(
+            f"✅ Длина установлена: "
+            f"{min_length}–{max_length} символов.",
+            reply_markup=main_keyboard(),
+        )
+        await callback.answer()
+        return
+
+    await callback.answer("Неизвестное действие.")
