@@ -1,83 +1,282 @@
-from itertools import product
-from random import SystemRandom
 
-_rng = SystemRandom()
+import random
+import re
+from dataclasses import dataclass
 
-PARTS = {
-    "luxury": {
-        "starts": ["au", "vel", "lux", "el", "iv", "ora", "roy", "zen", "ari", "vex"],
-        "ends": ["ra", "is", "on", "io", "en", "or", "ia", "el", "ex", "a"],
-    },
-    "minimal": {
-        "starts": ["neo", "avi", "aro", "eli", "nex", "ari", "uno", "sol", "ren", "kai"],
-        "ends": ["vo", "ra", "on", "io", "en", "ix", "a", "el", "or", "is"],
-    },
-    "cyber": {
-        "starts": ["vex", "zyn", "nex", "ky", "xen", "zer", "vox", "nyx", "hex", "ry"],
-        "ends": ["on", "ix", "or", "yn", "io", "ex", "ar", "en", "is", "a"],
-    },
-    "soft": {
-        "starts": ["lu", "mi", "so", "no", "ae", "el", "luna", "mira", "sora", "lumi", "nora", "aeri"],
-        "ends": ["na", "mi", "ra", "lia", "no", "sa", "ri", "el", "ora", "ena", "ira"],
-    },
-    "rare": {
-        "starts": ["qor", "zy", "va", "xyr", "ae", "or", "vey", "ryl", "zae", "ivo"],
-        "ends": ["ix", "en", "ora", "yx", "io", "une", "ex", "ar", "el"],
-    },
+RNG = random.SystemRandom()
+
+VOWELS = "aeiou"
+CONSONANTS = "bcdfghjklmnprstvwxz"
+ALPHABET = VOWELS + CONSONANTS
+
+STYLES = {
+    "luxury": "Luxury",
+    "minimal": "Minimal",
+    "cyber": "Cyber",
+    "dark": "Dark",
+    "soft": "Soft",
+    "rare": "Rare",
+    "abstract": "Abstract",
+    "brand": "Brand",
+    "future": "Futuristic",
+    "organic": "Organic",
+    "mono": "Mono",
 }
 
-LABELS = {
-    "luxury": "💎 LUXURY",
-    "minimal": "◻️ MINIMAL",
-    "cyber": "⚡ CYBER",
-    "soft": "☁️ SOFT",
-    "rare": "✦ RARE",
+STYLE_PREFIXES = {
+    "luxury": ["vel", "aur", "el", "vex", "lor"],
+    "minimal": ["lin", "neo", "avi", "elo", "uni"],
+    "cyber": ["cy", "xen", "nex", "vyr", "zy"],
+    "dark": ["nyx", "mor", "rav", "no", "vor"],
+    "soft": ["lumi", "sora", "mio", "elu", "nari"],
+    "rare": ["qor", "zai", "vex", "ix", "qae"],
+    "abstract": ["ae", "io", "uxa", "evo", "ori"],
+    "brand": ["voro", "nexa", "avro", "zelo", "kivo"],
+    "future": ["zy", "xio", "nex", "aero", "vyn"],
+    "organic": ["luma", "nori", "savi", "melo", "runa"],
+    "mono": ["uno", "lin", "sol", "ora", "elo"],
 }
 
-VOWELS = set("aeiou")
+STYLE_SUFFIXES = {
+    "luxury": ["ora", "elle", "ium", "is", "a"],
+    "minimal": ["io", "on", "el", "in", "o"],
+    "cyber": ["ex", "ix", "yx", "on", "x"],
+    "dark": ["yx", "or", "en", "ix", "um"],
+    "soft": ["ia", "elle", "una", "omi", "a"],
+    "rare": ["yx", "ix", "ae", "q", "or"],
+    "abstract": ["ae", "io", "ua", "yx", "en"],
+    "brand": ["ora", "ivo", "exa", "aro", "io"],
+    "future": ["ix", "ion", "yx", "ex", "on"],
+    "organic": ["ora", "ena", "umi", "ia", "a"],
+    "mono": ["io", "en", "a", "o", "i"],
+}
 
-def _score(name: str) -> int:
-    score = 0
-    for a, b in zip(name, name[1:]):
-        if (a in VOWELS) != (b in VOWELS):
-            score += 2
-        if a == b:
-            score -= 5
-    if any(x in name for x in ("qz", "xq", "jj", "ww")):
-        score -= 8
-    if name[0] in VOWELS:
-        score += 1
-    return score
+SYLLABLES = [
+    "ae", "ai", "al", "ar", "av", "ax",
+    "el", "en", "er", "ev", "ex",
+    "ia", "io", "ir", "iv", "ix",
+    "ka", "ke", "ki", "ko",
+    "la", "le", "li", "lo", "lu",
+    "ma", "me", "mi", "mo",
+    "na", "ne", "ni", "no",
+    "or", "ra", "re", "ri", "ro",
+    "sa", "se", "si", "so",
+    "ta", "te", "ti", "to",
+    "va", "ve", "vi", "vo",
+    "za", "ze", "zi", "zo",
+]
 
-def generate(length: int, category: str, amount: int = 12) -> list[str]:
-    if length not in (5, 6) or category not in PARTS:
-        raise ValueError("Unsupported length or category")
+COMMON_NAMES = {
+    "alex", "anna", "david", "maria", "maxim",
+    "daniel", "sarah", "oliver", "sofia", "mark",
+    "michael", "luca", "emma", "adam", "nikita",
+    "john", "james", "peter", "paul", "alice",
+}
 
-    cfg = PARTS[category]
 
-    pool = {
-        (a + b).lower()
-        for a, b in product(cfg["starts"], cfg["ends"])
-        if len(a + b) == length and (a + b).isalpha()
+@dataclass
+class Candidate:
+    username: str
+    score: int
+    style: str
+    length: int
+    details: dict[str, int]
+
+
+def is_valid(username: str) -> bool:
+    """Проверка формата кандидата."""
+    return bool(
+        re.fullmatch(r"[a-z]{5,15}", username)
+    )
+
+
+def vowel_ratio(username: str) -> float:
+    return sum(
+        char in VOWELS for char in username
+    ) / len(username)
+
+
+def has_bad_repetition(username: str) -> bool:
+    if re.search(r"(.)\1{2,}", username):
+        return True
+
+    if re.search(r"(.)\1(.)\2", username):
+        return True
+
+    return False
+
+
+def has_bad_cluster(username: str) -> bool:
+    return bool(
+        re.search(r"[bcdfghjklmnpqrstvwxyz]{4,}", username)
+    )
+
+
+def is_obvious_name(username: str) -> bool:
+    return username in COMMON_NAMES
+
+
+def build_candidate(style: str, length: int) -> str:
+    """Создаёт сочетание букв в выбранном стиле."""
+
+    prefixes = STYLE_PREFIXES.get(
+        style, STYLE_PREFIXES["abstract"]
+    )
+
+    suffixes = STYLE_SUFFIXES.get(
+        style, STYLE_SUFFIXES["abstract"]
+    )
+
+    for _ in range(50):
+        prefix = RNG.choice(prefixes)
+        middle = RNG.choice(SYLLABLES)
+        suffix = RNG.choice(suffixes)
+
+        candidate = prefix + middle + suffix
+
+        if len(candidate) > length:
+            candidate = candidate[:length]
+
+        while len(candidate) < length:
+            candidate += RNG.choice(ALPHABET)
+
+        candidate = candidate[:length]
+
+        if is_valid(candidate):
+            return candidate
+
+    return "".join(
+        RNG.choice(ALPHABET)
+        for _ in range(length)
+    )
+
+
+def score_candidate(username: str) -> dict[str, int]:
+    """Оценка кандидата по пяти критериям."""
+
+    ratio = vowel_ratio(username)
+
+    beauty = 20
+    sound = 16
+    memorability = 16
+    originality = 16
+    usability = 12
+
+    # Баланс гласных
+    if 0.25 <= ratio <= 0.50:
+        beauty += 5
+        sound += 4
+    elif ratio < 0.15 or ratio > 0.65:
+        beauty -= 7
+        sound -= 7
+
+    # Короткие варианты легче запоминать
+    if len(username) <= 6:
+        memorability += 4
+        usability += 3
+
+    # Неудачные повторы
+    if has_bad_repetition(username):
+        beauty -= 8
+        memorability -= 6
+
+    # Слишком длинные группы согласных
+    if has_bad_cluster(username):
+        sound -= 8
+        usability -= 5
+
+    # Очевидные имена
+    if is_obvious_name(username):
+        originality -= 12
+
+    # Разнообразие букв
+    unique_ratio = len(set(username)) / len(username)
+
+    if unique_ratio >= 0.85:
+        originality += 3
+        memorability += 2
+    elif unique_ratio < 0.55:
+        originality -= 5
+
+    # Легче читать, когда есть гласные между согласными
+    if re.search(r"[bcdfghjklmnpqrstvwxyz]{3}", username):
+        sound -= 3
+
+    return {
+        "beauty": max(0, min(25, beauty)),
+        "sound": max(0, min(20, sound)),
+        "memorability": max(0, min(20, memorability)),
+        "originality": max(0, min(20, originality)),
+        "usability": max(0, min(15, usability)),
     }
 
-    pool |= {
-        (b + a).lower()
-        for a, b in product(cfg["starts"], cfg["ends"])
-        if len(a + b) == length and (a + b).isalpha()
-    }
 
-    if not pool:
-        onset = ["lu", "mi", "ve", "za", "no", "ae", "re", "ka", "so", "el"]
-        coda = ["ra", "io", "en", "is", "on", "el", "or", "a", "ix"]
-        pool = {
-            (a + b).lower()
-            for a, b in product(onset, coda)
-            if len(a + b) == length and (a + b).isalpha()
-        }
+def generate(
+    amount: int = 12,
+    min_length: int = 5,
+    max_length: int = 15,
+    style: str = "abstract",
+    elite: bool = False,
+) -> list[Candidate]:
 
-    ranked = sorted(pool, key=lambda n: (_score(n), _rng.random()), reverse=True)
-    chosen = ranked[:max(amount * 3, amount)]
-    _rng.shuffle(chosen)
+    amount = max(1, min(amount, 48))
 
-    return [n.capitalize() for n in chosen[:amount]]
+    if style not in STYLES:
+        style = "abstract"
+
+    if elite:
+        min_length = 5
+        max_length = 6
+
+    min_length = max(5, min(min_length, 15))
+    max_length = max(min_length, min(max_length, 15))
+
+    found = {}
+    attempts = 0
+    max_attempts = amount * 150
+
+    while len(found) < amount and attempts < max_attempts:
+        attempts += 1
+
+        length = RNG.randint(
+            min_length,
+            max_length
+        )
+
+        username = build_candidate(style, length)
+
+        if not is_valid(username):
+            continue
+
+        if username in found:
+            continue
+
+        if has_bad_repetition(username):
+            continue
+
+        if has_bad_cluster(username):
+            continue
+
+        if is_obvious_name(username):
+            continue
+
+        details = score_candidate(username)
+        total = sum(details.values())
+
+        # Более строгий отбор для Elite
+        if elite and total < 75:
+            continue
+
+        found[username] = Candidate(
+            username=username,
+            score=total,
+            style=STYLES[style],
+            length=len(username),
+            details=details,
+        )
+
+    return sorted(
+        found.values(),
+        key=lambda item: item.score,
+        reverse=True,
+    )
