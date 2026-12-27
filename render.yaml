@@ -1,3 +1,4 @@
+
 services:
   - type: web
     name: username-hunter-pro
@@ -6,9 +7,8 @@ services:
     region: frankfurt
 
     buildCommand: pip install --upgrade pip && pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
 
-    healthCheckPath: /health
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
 
     envVars:
       - key: PYTHON_VERSION
@@ -18,10 +18,19 @@ services:
         sync: false
 
       - key: WEBHOOK_SECRET
-        sync: false
+        generateValue: true
+
+      - key: RENDER_EXTERNAL_URL
+        fromService:
+          type: web
+          name: username-hunter-pro
+          property: host
 
       - key: ADMIN_IDS
         value: ""
 
       - key: DATABASE_PATH
         value: data/usernamehunter.db
+
+      - key: BATCH_SIZE
+        value: "12"
