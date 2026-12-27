@@ -1,0 +1,134 @@
+
+import unittest
+
+from app.generator import (
+    generate,
+    is_valid,
+)
+
+
+class TestUsernameGenerator(unittest.TestCase):
+
+    def test_valid_username(self):
+        self.assertTrue(is_valid("Shadow"))
+        self.assertTrue(is_valid("cyberwolf"))
+        self.assertTrue(is_valid("neo2026"))
+
+    def test_invalid_username(self):
+        self.assertFalse(is_valid("ab"))
+        self.assertFalse(is_valid("user name"))
+        self.assertFalse(is_valid("user-name"))
+        self.assertFalse(is_valid(""))
+
+    def test_generated_username_length(self):
+        results = generate(
+            amount=10,
+            min_length=5,
+            max_length=10,
+            style="random",
+        )
+
+        for candidate in results:
+            self.assertGreaterEqual(
+                len(candidate.username), 5
+            )
+            self.assertLessEqual(
+                len(candidate.username), 10
+            )
+
+    def test_generated_username_validity(self):
+        results = generate(
+            amount=10,
+            min_length=5,
+            max_length=15,
+            style="random",
+        )
+
+        for candidate in results:
+            self.assertTrue(is_valid(candidate.username))
+
+    def test_score_range(self):
+        results = generate(
+            amount=10,
+            min_length=5,
+            max_length=12,
+            style="cyber",
+        )
+
+        for candidate in results:
+            self.assertGreaterEqual(candidate.score, 0)
+            self.assertLessEqual(candidate.score, 100)
+
+    def test_elite_length(self):
+        results = generate(
+            amount=10,
+            min_length=5,
+            max_length=6,
+            style="random",
+        )
+
+        for candidate in results:
+            self.assertIn(
+                len(candidate.username), (5, 6)
+            )
+
+    def test_different_styles(self):
+        styles = [
+            "random",
+            "minimal",
+            "cyber",
+            "luxury",
+            "dark",
+            "soft",
+            "gaming",
+            "tech",
+            "classic",
+            "creative",
+            "short",
+        ]
+
+        for style in styles:
+            with self.subTest(style=style):
+                results = generate(
+                    amount=5,
+                    min_length=5,
+                    max_length=12,
+                    style=style,
+                )
+
+                for candidate in results:
+                    self.assertTrue(
+                        is_valid(candidate.username)
+                    )
+
+    def test_result_count_does_not_exceed_amount(self):
+        results = generate(
+            amount=5,
+            min_length=5,
+            max_length=12,
+            style="random",
+        )
+
+        self.assertLessEqual(len(results), 5)
+
+    def test_no_duplicate_usernames(self):
+        results = generate(
+            amount=20,
+            min_length=5,
+            max_length=12,
+            style="random",
+        )
+
+        usernames = [
+            candidate.username
+            for candidate in results
+        ]
+
+        self.assertEqual(
+            len(usernames),
+            len(set(usernames)),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
