@@ -13,11 +13,19 @@ from app.bot import dp, register_admin_command
 logging.basicConfig(level=logging.INFO)
 
 bot = Bot(settings.bot_token)
+
 WEBHOOK_PATH = f"/telegram/{settings.webhook_secret}"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await connect(settings.database_url)
+    if not settings.render_external_url:
+        raise RuntimeError(
+            "RENDER_EXTERNAL_URL is missing. "
+            "Check your Render Web Service."
+        )
+
+    await connect(settings.database_path)
 
     register_admin_command(settings.admins)
 
@@ -37,8 +45,10 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    await bot.delete_webhook()
     await bot.session.close()
     await close()
+
 
 app = FastAPI(
     title="Username Hunter PRO",
@@ -47,6 +57,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+
 @app.get("/")
 async def root():
     return {
@@ -54,9 +65,11 @@ async def root():
         "status": "ok"
     }
 
+
 @app.get("/health")
 async def health():
     return {"status": "healthy"}
+
 
 @app.post(WEBHOOK_PATH)
 async def telegram_webhook(request: Request):
@@ -81,8 +94,6 @@ async def telegram_webhook(request: Request):
         await dp.feed_update(bot, update)
 
     except Exception:
-        logging.exception(
-            "Failed to process Telegram update"
-        )
+        logging.exception("Failed to process Telegram update")
 
     return JSONResponse({"ok": True})
