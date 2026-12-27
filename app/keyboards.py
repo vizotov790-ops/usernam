@@ -1,121 +1,187 @@
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from app.generator import LABELS
 
-def home_keyboard():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✦ 5 LETTERS", callback_data="length:5"),
-            InlineKeyboardButton(text="✦ 6 LETTERS", callback_data="length:6")
-        ],
-        [
-            InlineKeyboardButton(
-                text="💎 PREMIUM COLLECTION",
-                callback_data="premium"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                text="❤️ ИЗБРАННОЕ",
-                callback_data="favorites:0"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                text="ℹ️ КАК РАБОТАЕТ ПРОВЕРКА",
-                callback_data="about"
-            )
-        ],
-    ])
+from aiogram.types import (
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+)
 
-def categories_keyboard(length: int):
-    keys = list(LABELS)
-    rows = []
 
-    for i in range(0, len(keys), 2):
-        rows.append([
-            InlineKeyboardButton(
-                text=LABELS[k],
-                callback_data=f"category:{length}:{k}"
-            )
-            for k in keys[i:i+2]
-        ])
+def main_keyboard():
+    """Главное меню."""
 
-    rows.append([
-        InlineKeyboardButton(text="‹ В МЕНЮ", callback_data="home")
-    ])
-
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-def names_keyboard(names: list[str], length: int, category: str):
-    rows = []
-
-    for i in range(0, len(names), 2):
-        rows.append([
-            InlineKeyboardButton(
-                text=f"♡ @{name}",
-                callback_data=f"save:{name}"
-            )
-            for name in names[i:i+2]
-        ])
-
-    rows += [
-        [
-            InlineKeyboardButton(
-                text="↻ ЕЩЁ ИМЕНА",
-                callback_data=f"category:{length}:{category}"
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                text="‹ КАТЕГОРИИ",
-                callback_data=f"length:{length}"
-            ),
-            InlineKeyboardButton(
-                text="⌂ МЕНЮ",
-                callback_data="home"
-            )
-        ],
-    ]
-
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-def favorites_keyboard(names: list[str], page: int):
-    rows = [
-        [
-            InlineKeyboardButton(
-                text=f"✕ @{n}",
-                callback_data=f"remove:{n}"
-            )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🔎 Обычный поиск",
+                    callback_data="search",
+                ),
+                InlineKeyboardButton(
+                    text="💎 ELITE SHORT",
+                    callback_data="elite",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⭐ Избранное",
+                    callback_data="favorites",
+                ),
+                InlineKeyboardButton(
+                    text="📜 История",
+                    callback_data="history",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🎨 Стили",
+                    callback_data="styles",
+                ),
+                InlineKeyboardButton(
+                    text="⚙️ Настройки",
+                    callback_data="settings",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="ℹ️ Помощь",
+                    callback_data="help",
+                ),
+            ],
         ]
-        for n in names
+    )
+
+
+def result_keyboard(username: str, score: int):
+    """Кнопки под найденным кандидатом."""
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="⭐ В избранное",
+                    callback_data=f"save:{username}:{score}",
+                ),
+                InlineKeyboardButton(
+                    text="🔗 Открыть",
+                    url=f"https://t.me/{username}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔄 Новый поиск",
+                    callback_data="search",
+                ),
+                InlineKeyboardButton(
+                    text="💎 Elite Short",
+                    callback_data="elite",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🏠 Главное меню",
+                    callback_data="home",
+                ),
+            ],
+        ]
+    )
+
+
+def styles_keyboard():
+    """Выбор стиля генерации."""
+
+    styles = [
+        ("💎 Luxury", "luxury"),
+        ("⚪ Minimal", "minimal"),
+        ("⚡ Cyber", "cyber"),
+        ("🌑 Dark", "dark"),
+        ("☁️ Soft", "soft"),
+        ("💠 Rare", "rare"),
+        ("🌀 Abstract", "abstract"),
+        ("🏷 Brand", "brand"),
+        ("🚀 Futuristic", "future"),
+        ("🌿 Organic", "organic"),
+        ("◼️ Mono", "mono"),
     ]
 
-    nav = []
+    rows = []
 
-    if page > 0:
-        nav.append(
+    for index in range(0, len(styles), 2):
+        pair = styles[index:index + 2]
+
+        rows.append([
             InlineKeyboardButton(
-                text="‹ НАЗАД",
-                callback_data=f"favorites:{page-1}"
+                text=name,
+                callback_data=f"style:{code}",
             )
-        )
-
-    if len(names) == 10:
-        nav.append(
-            InlineKeyboardButton(
-                text="ДАЛЕЕ ›",
-                callback_data=f"favorites:{page+1}"
-            )
-        )
-
-    if nav:
-        rows.append(nav)
+            for name, code in pair
+        ])
 
     rows.append([
         InlineKeyboardButton(
-            text="⌂ ГЛАВНОЕ МЕНЮ",
-            callback_data="home"
+            text="🏠 Главное меню",
+            callback_data="home",
         )
     ])
 
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return InlineKeyboardMarkup(
+        inline_keyboard=rows
+    )
+
+
+def settings_keyboard():
+    """Меню настроек поиска."""
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="5–6 символов",
+                    callback_data="length:5:6",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="7–10 символов",
+                    callback_data="length:7:10",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="11–15 символов",
+                    callback_data="length:11:15",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="5–15 символов",
+                    callback_data="length:5:15",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🏠 Главное меню",
+                    callback_data="home",
+                ),
+            ],
+        ]
+    )
+
+
+def favorites_keyboard(username: str):
+    """Управление сохранённым кандидатом."""
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🗑 Удалить из избранного",
+                    callback_data=f"remove:{username}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔗 Открыть в Telegram",
+                    url=f"https://t.me/{username}",
+                ),
+            ],
+        ]
+    )
